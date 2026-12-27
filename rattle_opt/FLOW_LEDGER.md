@@ -111,9 +111,25 @@ the project's -Wall -Wextra-semi -Werror flags.
 
 Zig 0.17.1 targeting aarch64-linux-musl at -O3 under qemu-aarch64-static
 matched the frozen checksum for both source trees, with default contraction
-and -ffp-contract=off. No emulation timings were collected. The linked Mac
-requires separate delegation, excluded by the campaign handoff. No physical
-Arm, Windows or SYCL device tests were run.
+and -ffp-contract=off. No emulation timings were collected. No Windows or SYCL device tests were run.
+
+A linked MacBook Air (Apple M4, macOS 26.6.2, Apple clang 17.0.0) then ran
+base d28257f and candidate 97c8b9f with -std=c++17 -O3 -DNDEBUG -fopenmp-simd
+and the TBB and OpenMP backends off. Both matched the frozen checksum with
+default contraction and -ffp-contract=off. The forced portable fallback and a
+UBSan build of the candidate also matched, and histogram.pass passed. ASan did
+not run: its runtime hangs on that macOS before main, for an empty program too.
+Each row is the median of six alternating runs, 25 rounds each, in nanoseconds
+per call, with other applications open. A second session agreed.
+
+| Type | Samples | Bins | Upstream | Candidate | Speedup (paired range) |
+|---|---:|---:|---:|---:|---:|
+| u64 | 1000000 | 256 | 1433125 | 514188 | 2.77-2.83 |
+| u64 | 1000000 | 4096 | 1428146 | 513354 | 2.76-2.81 |
+| i64 | 1000000 | 256 | 1425084 | 510438 | 2.77-2.81 |
+| u64 | 1024 | 64 | 1647.1 | 536.7 | 3.05-3.46 |
+| u64 | 16 | 64 | 216.39 | 18.78 | 11.32-11.61 |
+| u32 (control) | 1000000 | 256 | 510021 | 510584 | 0.97-1.01 |
 
 The original arithmetic cases rejected a 63-bit numerator shift and a
 65-bit high-product shift, but missed truncation of either reciprocal.
