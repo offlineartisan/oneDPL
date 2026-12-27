@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI FFI bridge exporting paired `onedpl_base` and `onedpl_opt` histogram kernels.
+
+ghost { from Rattle.onedpl_base.specs use MAX_NUM_BINS, hist_headroom, hist_fold_i64, hist_fold_u };
+
+use onedpl_base::{histogram_i64_base, histogram_u32_base, histogram_u64_base};
+use onedpl_opt::{histogram_i64_opt, histogram_u32_opt, histogram_u64_opt};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn onedpl_histogram_u32_base(
+    samples: &[u32],
+    mn: u32,
+    mx: u32,
+    num_bins: u32,
+    hist: &mut [u64],
+)
+    requires {
+        num_bins ≤ MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × hist_headroom hist.old (length samples.now)
+    }
+    ensures { hist.new ≡ hist_fold_u mn mx num_bins samples.now hist.old }
+{
+    histogram_u32_base(samples, mn, mx, num_bins, hist);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn onedpl_histogram_u32_opt(
+    samples: &[u32],
+    mn: u32,
+    mx: u32,
+    num_bins: u32,
+    hist: &mut [u64],
+)
+    requires {
+        num_bins ≤ MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × hist_headroom hist.old (length samples.now)
+    }
+    ensures { hist.new ≡ hist_fold_u mn mx num_bins samples.now hist.old }
+{
+    histogram_u32_opt(samples, mn, mx, num_bins, hist);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn onedpl_histogram_u64_base(
+    samples: &[u64],
+    mn: u64,
+    mx: u64,
+    num_bins: u32,
+    hist: &mut [u64],
+)
+    requires {
+        num_bins ≤ MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × hist_headroom hist.old (length samples.now)
+    }
+    ensures { hist.new ≡ hist_fold_u mn mx num_bins samples.now hist.old }
+{
+    histogram_u64_base(samples, mn, mx, num_bins, hist);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn onedpl_histogram_u64_opt(
+    samples: &[u64],
+    mn: u64,
+    mx: u64,
+    num_bins: u32,
+    hist: &mut [u64],
+)
+    requires {
+        num_bins ≤ MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × hist_headroom hist.old (length samples.now)
+    }
+    ensures { hist.new ≡ hist_fold_u mn mx num_bins samples.now hist.old }
+{
+    histogram_u64_opt(samples, mn, mx, num_bins, hist);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn onedpl_histogram_i64_base(
+    samples: &[i64],
+    mn: i64,
+    mx: i64,
+    num_bins: u32,
+    hist: &mut [u64],
+)
+    requires {
+        num_bins ≤ MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × hist_headroom hist.old (length samples.now)
+    }
+    ensures { hist.new ≡ hist_fold_i64 mn mx num_bins samples.now hist.old }
+{
+    histogram_i64_base(samples, mn, mx, num_bins, hist);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn onedpl_histogram_i64_opt(
+    samples: &[i64],
+    mn: i64,
+    mx: i64,
+    num_bins: u32,
+    hist: &mut [u64],
+)
+    requires {
+        num_bins ≤ MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × hist_headroom hist.old (length samples.now)
+    }
+    ensures { hist.new ≡ hist_fold_i64 mn mx num_bins samples.now hist.old }
+{
+    histogram_i64_opt(samples, mn, mx, num_bins, hist);
+}

@@ -1,0 +1,69 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.onedpl_opt.crate.given use
+    bit_width_u32-given, histogram_i64_opt-given, histogram_u32_opt-given, histogram_u64_opt-given
+from Rattle.onedpl_opt.specs use hist_fold_i64, hist_fold_u, hist_headroom
+from native.List use drop, length
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub bit_width_u32 {𝓁} : bit_width_u32-given {𝓁, _}
+bit_width_u32 = record {
+    bw = λ now.
+        (now.w ≤ 32)
+        × (now.args.x ≡ 0 → (now.v ≡ 0) × (now.w ≡ 0))
+        × (now.v * 2 ^ now.w ≤ now.args.x)
+        × (now.args.x < (now.v + 1) * 2 ^ now.w)
+        × (1 ≤ now.args.x → (1 ≤ now.v) ⊎ (1 ≤ now.w × 2 ^ (now.w - 1) ≤ now.args.x));
+    bw-measure = λ now. now.v;
+}
+
+abbrev pub histogram_u32_opt {𝓁} : histogram_u32_opt-given {𝓁, _}
+histogram_u32_opt = record {
+    loop_u32 = λ now.
+        (now.i ≤ length now.samples.now)
+        × (length now.hist.old ≡ length now.args.hist.old)
+        × hist_headroom now.hist.old (length now.samples.now - now.i)
+        × (hist_fold_u now.mn now.mx now.num_bins (drop now.i now.samples.now) now.hist.old
+           ≡ hist_fold_u now.mn now.mx now.num_bins now.samples.now now.args.hist.old);
+    loop_u32-measure = λ now. length now.samples - now.i;
+}
+
+abbrev pub histogram_u64_opt {𝓁} : histogram_u64_opt-given {𝓁, _}
+histogram_u64_opt = record {
+    loop_u64_narrow = λ now.
+        (now.i ≤ length now.samples.now)
+        × (length now.hist.old ≡ length now.args.hist.old)
+        × hist_headroom now.hist.old (length now.samples.now - now.i)
+        × (hist_fold_u now.mn now.mx now.num_bins (drop now.i now.samples.now) now.hist.old
+           ≡ hist_fold_u now.mn now.mx now.num_bins now.samples.now now.args.hist.old);
+    loop_u64_narrow-measure = λ now. length now.samples - now.i;
+    loop_u64_wide = λ now.
+        (now.i ≤ length now.samples.now)
+        × (length now.hist.old ≡ length now.args.hist.old)
+        × hist_headroom now.hist.old (length now.samples.now - now.i)
+        × (hist_fold_u now.mn now.mx now.num_bins (drop now.i now.samples.now) now.hist.old
+           ≡ hist_fold_u now.mn now.mx now.num_bins now.samples.now now.args.hist.old);
+    loop_u64_wide-measure = λ now. length now.samples - now.i;
+}
+
+abbrev pub histogram_i64_opt {𝓁} : histogram_i64_opt-given {𝓁, _}
+histogram_i64_opt = record {
+    loop_i64_narrow = λ now.
+        (now.i ≤ length now.samples.now)
+        × (length now.hist.old ≡ length now.args.hist.old)
+        × hist_headroom now.hist.old (length now.samples.now - now.i)
+        × (hist_fold_i64 now.mn now.mx now.num_bins (drop now.i now.samples.now) now.hist.old
+           ≡ hist_fold_i64 now.mn now.mx now.num_bins now.samples.now now.args.hist.old);
+    loop_i64_narrow-measure = λ now. length now.samples - now.i;
+    loop_i64_wide = λ now.
+        (now.i ≤ length now.samples.now)
+        × (length now.hist.old ≡ length now.args.hist.old)
+        × hist_headroom now.hist.old (length now.samples.now - now.i)
+        × (hist_fold_i64 now.mn now.mx now.num_bins (drop now.i now.samples.now) now.hist.old
+           ≡ hist_fold_i64 now.mn now.mx now.num_bins now.samples.now now.args.hist.old);
+    loop_i64_wide-measure = λ now. length now.samples - now.i;
+}

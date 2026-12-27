@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#![targets("x86_64-linux")]
+#![total]
+
+//! Division-free reciprocal histogram binning kernels for `uxlfoundation/oneDPL`.
+//! The contracts require exact Regime A equivalence against `onedpl_base` (exact Euclidean division)
+//! for 32-bit unsigned, 64-bit unsigned, and full-range signed 64-bit integer histograms.
+//! Check the proof status with the onedpl_opt_test Bazel target.
+
+ghost { from native.List use get_or };
+
+use onedpl_base::i64_unsigned_distance;
+
+/// Exact bit-width of a 32-bit unsigned integer (`0` for `0`, `1..=32` otherwise).
+#[inline(always)]
+pub fn bit_width_u32(x: u32) -> u8
+    ensures bnd { result ≤ 32 }
+    ensures zero { x ≡ 0 → result ≡ 0 }
+    ensures pos { 1 ≤ x → (1 ≤ result) × (2 ^ (result - 1) ≤ x) × (x < 2 ^ result) }
+{
+    let mut v: u32 = x;
+    let mut w: u8 = 0;
+    'bw: while v != 0 {
+        v = v >> 1;
+        w = w + 1;
+    }
+    w
+}
+
+/// Portable two-division construction of the 64-bit shifted ceiling reciprocal `(frac, shift)`
+/// for any 32-bit range (`1 <= range <= u32::MAX`) and supported bin count (`num_bins <= 2^31 - 2`).
+#[inline(always)]
+pub fn compute_frac64(range: u32, num_bins: u32) -> (u64, u8)
+    requires { 1 ≤ range × num_bins ≤ specs.MAX_NUM_BINS }
+    ensures shift_bnd { result.1 ≤ 31 }
+    ensures exact {
+        (offset : ℕ) → offset < range →
+            (offset * 2 ^ result.1 < specs.U32_MOD)
+            × (((offset * 2 ^ result.1) * result.0) / specs.U64_MOD
+                ≡ specs.bin_exact offset num_bins range)
+    }
+{
+    if num_bins == 0 {
+        return (0, 0);
+    }
+    let q: u32 = num_bins / range;
+    let shift: u8 = bit_width_u32(q);
+    let r: u64 = range as u64;
+    let hi_shift: u32 = (32u8 - shift) as u32;
+    let n1: u64 = (num_bins as u64) << hi_shift;
+    let hi: u64 = n1 / r;
+    let r1: u64 = n1 % r;
+    let lo: u64 = ((r1 << 32) + (r - 1)) / r;
+    ((hi << 32) + lo, shift)
+}
+
+/// Two-division construction of the 128-bit ceiling reciprocal `(frac, frac2)` for wide 64-bit
+/// ranges (`2^32 <= range <= u64::MAX`) and supported bin count (`num_bins <= 2^31 - 2`).
+#[inline(always)]
+pub fn compute_frac128(range: u64, num_bins: u32) -> (u64, u64)
+    requires { specs.U32_MOD ≤ range × num_bins ≤ specs.MAX_NUM_BINS }
+    ensures exact {
+        (offset : ℕ) → offset < range →
+            specs.bin_wide_nat offset result.0 result.1
+                ≡ specs.bin_exact offset num_bins range
+    }
+{
+    if num_bins == 0 {
+        return (0, 0);
+    }
+    let r: u128 = range as u128;
+    let n1: u128 = (num_bins as u128) << 64;
+    let frac: u64 = (n1 / r) as u64;
+    let r1: u128 = n1 % r;
+    let frac2: u64 = (((r1 << 64) + (r - 1)) / r) as u64;
+    (frac, frac2)
+}
+
+/// High 64 bits of 64x64->128 unsigned multiplication (`mulq` on x86-64).
+#[inline(always)]
+pub fn mul_hi_u64(a: u64, b: u64) -> u64
+    ensures { result ≡ specs.mul_hi_nat a b }
+{
+    (((a as u128) * (b as u128)) >> 64) as u64
+}
+
+/// Division-free single-multiply narrow-range bin mapping.
+#[inline(always)]
+pub fn bin_narrow_opt(offset: u64, frac: u64, shift: u8) -> u64
+    requires { shift ≤ 31 × offset * 2 ^ shift < specs.U32_MOD }
+    ensures { result ≡ ((offset * 2 ^ shift) * frac) / specs.U64_MOD }
+{
+    mul_hi_u64(offset << (shift as u32), frac)
+}
+
+/// Division-free two-multiply wide-range bin mapping (`mulq` + `mulq` + `add` + `adc`).
+#[inline(always)]
+pub fn bin_wide_opt(offset: u64, frac: u64, frac2: u64) -> u64
+    requires { specs.bin_wide_nat offset frac frac2 < specs.U64_MOD }
+    ensures { result ≡ specs.bin_wide_nat offset frac frac2 }
+{
+    let p1: u128 = (offset as u128) * (frac as u128);
+    let p1_hi: u64 = (p1 >> 64) as u64;
+    let p1_lo: u64 = (p1 % 0x1_0000_0000_0000_0000u128) as u64;
+    let p2_hi: u64 = mul_hi_u64(offset, frac2);
+    let (_, carry) = p1_lo.overflowing_add(p2_hi);
+    p1_hi + (if carry { 1u64 } else { 0u64 })
+}
+
+/// Division-free `u32` histogram accumulation matching `histogram_u32_base` bit-for-bit.
+pub fn histogram_u32_opt(samples: &[u32], mn: u32, mx: u32, num_bins: u32, hist: &mut [u64])
+    requires {
+        num_bins ≤ specs.MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × specs.hist_headroom hist.old (length samples.now)
+    }
+    ensures same_len { length hist.new ≡ length hist.old }
+    ensures exact { hist.new ≡ specs.hist_fold_u mn mx num_bins samples.now hist.old }
+{
+    if mn >= mx || num_bins == 0 {
+        return;
+    }
+    let range: u32 = mx - mn;
+    let (frac, shift) = compute_frac64(range, num_bins);
+    let n = samples.len();
+    let mut i: usize = 0;
+    'loop_u32: while i < n {
+        let v = samples[i];
+        if v >= mn && v < mx {
+            let off: u64 = (v - mn) as u64;
+            let b = bin_narrow_opt(off, frac, shift) as usize;
+            prove! { b ≡ specs.bin_exact off num_bins range };
+            prove! { b < num_bins };
+            hist[b] = hist[b] + 1;
+        }
+        i += 1;
+    }
+}
+
+/// Division-free `u64` histogram accumulation with hoisted narrow/wide regime dispatch.
+pub fn histogram_u64_opt(samples: &[u64], mn: u64, mx: u64, num_bins: u32, hist: &mut [u64])
+    requires {
+        num_bins ≤ specs.MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × specs.hist_headroom hist.old (length samples.now)
+    }
+    ensures same_len { length hist.new ≡ length hist.old }
+    ensures exact { hist.new ≡ specs.hist_fold_u mn mx num_bins samples.now hist.old }
+{
+    if mn >= mx || num_bins == 0 {
+        return;
+    }
+    let range: u64 = mx - mn;
+    let n = samples.len();
+    if range <= (u32::MAX as u64) {
+        let (frac, shift) = compute_frac64(range as u32, num_bins);
+        let mut i: usize = 0;
+        'loop_u64_narrow: while i < n {
+            let v = samples[i];
+            if v >= mn && v < mx {
+                let off = v - mn;
+                let b = bin_narrow_opt(off, frac, shift) as usize;
+                prove! { b ≡ specs.bin_exact off num_bins range };
+                prove! { b < num_bins };
+                hist[b] = hist[b] + 1;
+            }
+            i += 1;
+        }
+    } else {
+        let (frac, frac2) = compute_frac128(range, num_bins);
+        let mut i: usize = 0;
+        'loop_u64_wide: while i < n {
+            let v = samples[i];
+            if v >= mn && v < mx {
+                let off = v - mn;
+                let b = bin_wide_opt(off, frac, frac2) as usize;
+                prove! { b ≡ specs.bin_exact off num_bins range };
+                prove! { b < num_bins };
+                hist[b] = hist[b] + 1;
+            }
+            i += 1;
+        }
+    }
+}
+
+/// Division-free signed `i64` histogram accumulation supporting full `[i64::MIN, i64::MAX]`.
+pub fn histogram_i64_opt(samples: &[i64], mn: i64, mx: i64, num_bins: u32, hist: &mut [u64])
+    requires {
+        num_bins ≤ specs.MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × specs.hist_headroom hist.old (length samples.now)
+    }
+    ensures same_len { length hist.new ≡ length hist.old }
+    ensures exact { hist.new ≡ specs.hist_fold_i64 mn mx num_bins samples.now hist.old }
+{
+    if mn >= mx || num_bins == 0 {
+        return;
+    }
+    let range: u64 = i64_unsigned_distance(mn, mx);
+    let n = samples.len();
+    if range <= (u32::MAX as u64) {
+        let (frac, shift) = compute_frac64(range as u32, num_bins);
+        let mut i: usize = 0;
+        'loop_i64_narrow: while i < n {
+            let v = samples[i];
+            if v >= mn && v < mx {
+                let off = i64_unsigned_distance(mn, v);
+                let b = bin_narrow_opt(off, frac, shift) as usize;
+                prove! { b ≡ specs.bin_exact off num_bins range };
+                prove! { b < num_bins };
+                hist[b] = hist[b] + 1;
+            }
+            i += 1;
+        }
+    } else {
+        let (frac, frac2) = compute_frac128(range, num_bins);
+        let mut i: usize = 0;
+        'loop_i64_wide: while i < n {
+            let v = samples[i];
+            if v >= mn && v < mx {
+                let off = i64_unsigned_distance(mn, v);
+                let b = bin_wide_opt(off, frac, frac2) as usize;
+                prove! { b ≡ specs.bin_exact off num_bins range };
+                prove! { b < num_bins };
+                hist[b] = hist[b] + 1;
+            }
+            i += 1;
+        }
+    }
+}
+
+#[test]
+fn test_opt_matches_base() {
+    let samples_u32 = [0u32, 24u32, 25u32, 49u32, 50u32, 99u32, 100u32];
+    let mut h_base = [0u64, 0u64, 0u64, 0u64];
+    let mut h_opt = [0u64, 0u64, 0u64, 0u64];
+    onedpl_base::histogram_u32_base(&samples_u32, 0, 100, 4, &mut h_base);
+    histogram_u32_opt(&samples_u32, 0, 100, 4, &mut h_opt);
+    assert!(h_base[0] == h_opt[0] && h_base[1] == h_opt[1] && h_base[2] == h_opt[2] && h_base[3] == h_opt[3]);
+
+    let samples_i64 = [i64::MIN, -1i64, 0i64, i64::MAX - 1, i64::MAX];
+    let mut hi_base = [0u64, 0u64, 0u64, 0u64];
+    let mut hi_opt = [0u64, 0u64, 0u64, 0u64];
+    onedpl_base::histogram_i64_base(&samples_i64, i64::MIN, i64::MAX, 4, &mut hi_base);
+    histogram_i64_opt(&samples_i64, i64::MIN, i64::MAX, 4, &mut hi_opt);
+    assert!(hi_base[0] == hi_opt[0] && hi_base[1] == hi_opt[1] && hi_base[2] == hi_opt[2] && hi_base[3] == hi_opt[3]);
+}

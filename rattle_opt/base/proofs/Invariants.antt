@@ -1,0 +1,43 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.onedpl_base.crate.given use
+    histogram_i64_base-given, histogram_u32_base-given, histogram_u64_base-given
+from Rattle.onedpl_base.specs use hist_fold_i64, hist_fold_u, hist_headroom
+from native.List use drop, length
+from std.Path use ◌≡◌
+
+abbrev pub histogram_u32_base {𝓁} : histogram_u32_base-given {𝓁, _}
+histogram_u32_base = record {
+    loop_u32 = λ now.
+        (now.i ≤ length now.samples.now)
+        × (length now.hist.old ≡ length now.args.hist.old)
+        × hist_headroom now.hist.old (length now.samples.now - now.i)
+        × (hist_fold_u now.mn now.mx now.num_bins (drop now.i now.samples.now) now.hist.old
+           ≡ hist_fold_u now.mn now.mx now.num_bins now.samples.now now.args.hist.old);
+    loop_u32-measure = λ now. length now.samples - now.i;
+}
+
+abbrev pub histogram_u64_base {𝓁} : histogram_u64_base-given {𝓁, _}
+histogram_u64_base = record {
+    loop_u64 = λ now.
+        (now.i ≤ length now.samples.now)
+        × (length now.hist.old ≡ length now.args.hist.old)
+        × hist_headroom now.hist.old (length now.samples.now - now.i)
+        × (hist_fold_u now.mn now.mx now.num_bins (drop now.i now.samples.now) now.hist.old
+           ≡ hist_fold_u now.mn now.mx now.num_bins now.samples.now now.args.hist.old);
+    loop_u64-measure = λ now. length now.samples - now.i;
+}
+
+abbrev pub histogram_i64_base {𝓁} : histogram_i64_base-given {𝓁, _}
+histogram_i64_base = record {
+    loop_i64 = λ now.
+        (now.i ≤ length now.samples.now)
+        × (length now.hist.old ≡ length now.args.hist.old)
+        × hist_headroom now.hist.old (length now.samples.now - now.i)
+        × (hist_fold_i64 now.mn now.mx now.num_bins (drop now.i now.samples.now) now.hist.old
+           ≡ hist_fold_i64 now.mn now.mx now.num_bins now.samples.now now.args.hist.old);
+    loop_i64-measure = λ now. length now.samples - now.i;
+}

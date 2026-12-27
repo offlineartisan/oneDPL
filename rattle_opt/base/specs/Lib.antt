@@ -1,0 +1,85 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+-- Exact integer specifications for oneDPL evenly-divided histogram binning (Regime A).
+
+pub from Rattle.dsp_core.specs.Lanes use U32_MOD, U64_MOD
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Int use unsigned
+from RattleIntegers.Integer use leb_ℤ, ltb_ℤ, pos, ℤ, ◌-ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Bool use leb, ltb
+from native.List use get_or, set
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+-- Maximum supported bin count in oneDPL: INT32_MAX - 1 = 2^31 - 2.
+abbrev pub MAX_NUM_BINS : ℕ
+MAX_NUM_BINS = 2147483646
+
+-- 2^128 modulus for wide fixed-point reciprocal arithmetic.
+abbrev pub U128_MOD : ℕ
+U128_MOD = 2 ^ 128
+
+-- Exact mathematical integer bin index: floor(offset * num_bins / range).
+abbrev pub bin_exact : ℕ → ℕ → ℕ → ℕ
+bin_exact offset num_bins range = (offset * num_bins) / range
+
+-- Signed distance between two ordered integers (lower <= upper):
+-- returns the nonnegative integer magnitude of (upper - lower) as ℕ.
+abbrev pub z_to_nat_diff : ℤ → ℤ → ℕ
+z_to_nat_diff lo hi =
+    (unsigned 64 hi + U64_MOD - unsigned 64 lo) % U64_MOD
+
+-- Single-sample histogram accumulation step for unsigned samples (u32 / u64).
+abbrev pub hist_step_u : ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+hist_step_u mn mx num_bins v h =
+    cond (ltb 0 num_bins && leb mn v && ltb v mx)
+        (let b = bin_exact (v - mn) num_bins (mx - mn) in
+         set h b (get_or h b 0 + 1))
+        h
+
+-- Exact sequential histogram fold over unsigned samples.
+abbrev pub hist_fold_u : ℕ → ℕ → ℕ → List ℕ → List ℕ → List ℕ
+hist_fold_u _ _ _ [] h = h
+hist_fold_u mn mx num_bins (v ∷ rest) h =
+    hist_fold_u mn mx num_bins rest (hist_step_u mn mx num_bins v h)
+
+-- Single-sample histogram accumulation step for signed i64 samples.
+abbrev pub hist_step_i64 : ℤ → ℤ → ℕ → ℤ → List ℕ → List ℕ
+hist_step_i64 mn mx num_bins v h =
+    cond (ltb 0 num_bins && leb_ℤ mn v && ltb_ℤ v mx)
+        (let b = bin_exact (z_to_nat_diff mn v) num_bins (z_to_nat_diff mn mx) in
+         set h b (get_or h b 0 + 1))
+        h
+
+-- Exact sequential histogram fold over signed i64 samples.
+abbrev pub hist_fold_i64 : ℤ → ℤ → ℕ → List ℤ → List ℕ → List ℕ
+hist_fold_i64 _ _ _ [] h = h
+hist_fold_i64 mn mx num_bins (v ∷ rest) h =
+    hist_fold_i64 mn mx num_bins rest (hist_step_i64 mn mx num_bins v h)
+
+-- Predicate: every histogram bin counter has headroom for at least `room` increments without u64 overflow.
+abbrev pub hist_headroom : List ℕ → ℕ → Type 0
+hist_headroom h room = (b : ℕ) → get_or h b 0 + room < U64_MOD
+
+-- When mx <= mn or num_bins == 0, hist_fold_u is the identity on h.
+pub hist_fold_u_noop :
+    (mn mx num_bins : ℕ) (xs : List ℕ) (h : List ℕ) →
+    (mx ≤ mn) ⊎ (num_bins ≡ 0) →
+    hist_fold_u mn mx num_bins xs h ≡ h
+hist_fold_u_noop _ _ _ [] _ _ = refl
+hist_fold_u_noop mn mx num_bins (v ∷ rest) h p =
+    let step : hist_step_u mn mx num_bins v h ≡ h = grind only (p) in
+    grind only (step, hist_fold_u_noop mn mx num_bins rest h p)
+
+-- When mx <= mn or num_bins == 0, hist_fold_i64 is the identity on h.
+pub hist_fold_i64_noop :
+    (mn mx : ℤ) (num_bins : ℕ) (xs : List ℤ) (h : List ℕ) →
+    (mx ≤ℤ mn) ⊎ (num_bins ≡ 0) →
+    hist_fold_i64 mn mx num_bins xs h ≡ h
+hist_fold_i64_noop _ _ _ [] _ _ = refl
+hist_fold_i64_noop mn mx num_bins (v ∷ rest) h p =
+    let step : hist_step_i64 mn mx num_bins v h ≡ h = grind (integers, p) in
+    grind only (step, hist_fold_i64_noop mn mx num_bins rest h p)

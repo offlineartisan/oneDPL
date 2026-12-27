@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#![targets("x86_64-linux")]
+#![total]
+
+//! Exact Regime A scalar reference kernels for `uxlfoundation/oneDPL` evenly-divided
+//! integer histogram binning (`histogram_binhash_utils.h` / `histogram_impl.h`).
+//! Every function is `#![total]`, `proved = True`, 0 axioms, 0 `unsafe`.
+
+ghost { from native.List use get_or };
+
+/// Exact single-sample bin index for 32-bit unsigned range via 64-bit division
+/// (matches upstream `__evenly_divided_binhash_cannot_overflow::__get_bin_by_division`).
+#[inline(always)]
+pub fn bin_exact_u32_base(offset: u32, num_bins: u32, range: u32) -> u32
+    requires { 1 ≤ range × offset < range × num_bins ≤ specs.MAX_NUM_BINS }
+    ensures val { result ≡ specs.bin_exact offset num_bins range }
+    ensures bnd { num_bins ≡ 0 → result ≡ 0 }
+    ensures lt { 1 ≤ num_bins → result < num_bins }
+{
+    (((offset as u64) * (num_bins as u64)) / (range as u64)) as u32
+}
+
+/// Exact single-sample bin index for 64-bit unsigned range via 128-bit exact division
+/// (independent mathematical reference for `__evenly_divided_binhash_can_overflow`).
+#[inline(always)]
+pub fn bin_exact_u64_base(offset: u64, num_bins: u32, range: u64) -> u32
+    requires { 1 ≤ range × offset < range × num_bins ≤ specs.MAX_NUM_BINS }
+    ensures val { result ≡ specs.bin_exact offset num_bins range }
+    ensures bnd { num_bins ≡ 0 → result ≡ 0 }
+    ensures lt { 1 ≤ num_bins → result < num_bins }
+{
+    (((offset as u128) * (num_bins as u128)) / (range as u128)) as u32
+}
+
+/// Exact unsigned distance between two ordered i64 values (`lo <= hi`), even when `hi - lo` exceeds `i64::MAX`.
+#[inline(always)]
+pub fn i64_unsigned_distance(lo: i64, hi: i64) -> u64
+    requires { lo ≤ℤ hi }
+    ensures { result ≡ specs.z_to_nat_diff lo hi }
+{
+    hi.cast_unsigned().wrapping_sub(lo.cast_unsigned())
+}
+
+/// Scalar reference histogram over `u32` samples using direct 64-bit division per sample.
+pub fn histogram_u32_base(samples: &[u32], mn: u32, mx: u32, num_bins: u32, hist: &mut [u64])
+    requires {
+        num_bins ≤ specs.MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × specs.hist_headroom hist.old (length samples.now)
+    }
+    ensures same_len { length hist.new ≡ length hist.old }
+    ensures exact { hist.new ≡ specs.hist_fold_u mn mx num_bins samples.now hist.old }
+{
+    if mn >= mx || num_bins == 0 {
+        return;
+    }
+    let range: u32 = mx - mn;
+    let n = samples.len();
+    let mut i: usize = 0;
+    'loop_u32: while i < n {
+        let v = samples[i];
+        if v >= mn && v < mx {
+            let b = bin_exact_u32_base(v - mn, num_bins, range) as usize;
+            hist[b] = hist[b] + 1;
+        }
+        i += 1;
+    }
+}
+
+/// Scalar reference histogram over `u64` samples using exact 128-bit division per sample.
+pub fn histogram_u64_base(samples: &[u64], mn: u64, mx: u64, num_bins: u32, hist: &mut [u64])
+    requires {
+        num_bins ≤ specs.MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × specs.hist_headroom hist.old (length samples.now)
+    }
+    ensures same_len { length hist.new ≡ length hist.old }
+    ensures exact { hist.new ≡ specs.hist_fold_u mn mx num_bins samples.now hist.old }
+{
+    if mn >= mx || num_bins == 0 {
+        return;
+    }
+    let range: u64 = mx - mn;
+    let n = samples.len();
+    let mut i: usize = 0;
+    'loop_u64: while i < n {
+        let v = samples[i];
+        if v >= mn && v < mx {
+            let b = bin_exact_u64_base(v - mn, num_bins, range) as usize;
+            hist[b] = hist[b] + 1;
+        }
+        i += 1;
+    }
+}
+
+/// Scalar reference histogram over signed `i64` samples (supporting full `[i64::MIN, i64::MAX]`).
+pub fn histogram_i64_base(samples: &[i64], mn: i64, mx: i64, num_bins: u32, hist: &mut [u64])
+    requires {
+        num_bins ≤ specs.MAX_NUM_BINS
+        × num_bins ≤ length hist.old
+        × specs.hist_headroom hist.old (length samples.now)
+    }
+    ensures same_len { length hist.new ≡ length hist.old }
+    ensures exact { hist.new ≡ specs.hist_fold_i64 mn mx num_bins samples.now hist.old }
+{
+    if mn >= mx || num_bins == 0 {
+        return;
+    }
+    let range: u64 = i64_unsigned_distance(mn, mx);
+    let n = samples.len();
+    let mut i: usize = 0;
+    'loop_i64: while i < n {
+        let v = samples[i];
+        if v >= mn && v < mx {
+            let off = i64_unsigned_distance(mn, v);
+            let b = bin_exact_u64_base(off, num_bins, range) as usize;
+            hist[b] = hist[b] + 1;
+        }
+        i += 1;
+    }
+}
+
+#[test]
+fn test_base_smoke() {
+    let samples_u32 = [0u32, 24u32, 25u32, 49u32, 50u32, 99u32, 100u32];
+    let mut h32 = [0u64, 0u64, 0u64, 0u64];
+    histogram_u32_base(&samples_u32, 0, 100, 4, &mut h32);
+    assert!(h32[0] == 2 && h32[1] == 2 && h32[2] == 1 && h32[3] == 1);
+
+    let samples_i64 = [i64::MIN, -1i64, 0i64, i64::MAX - 1, i64::MAX];
+    let mut h64 = [0u64, 0u64, 0u64, 0u64];
+    histogram_i64_base(&samples_i64, i64::MIN, i64::MAX, 4, &mut h64);
+    assert!(h64[0] == 1 && h64[1] == 1 && h64[2] == 1 && h64[3] == 1);
+}

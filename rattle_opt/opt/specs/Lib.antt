@@ -1,0 +1,23 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+-- Re-exports of exact Regime A histogram specs from onedpl_base plus reciprocal helper specs.
+
+pub from Rattle.onedpl_base.specs use
+    MAX_NUM_BINS, U128_MOD, U32_MOD, U64_MOD, bin_exact, hist_fold_i64, hist_fold_i64_noop,
+    hist_fold_u, hist_fold_u_noop, hist_headroom, hist_step_i64, hist_step_u, z_to_nat_diff
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from native.Bool use leb
+from std.Bool use cond
+
+-- High 64 bits of 64x64->128 product: floor(a * b / 2^64).
+abbrev pub mul_hi_nat : ℕ → ℕ → ℕ
+mul_hi_nat a b = (a * b) / U64_MOD
+
+-- 128-bit ceiling reciprocal bin formula:
+-- hi(offset * frac) + carry(lo(offset * frac) + hi(offset * frac2)).
+abbrev pub bin_wide_nat : ℕ → ℕ → ℕ → ℕ
+bin_wide_nat offset frac frac2 =
+    let p1_hi = (offset * frac) / U64_MOD in
+    let p1_lo = (offset * frac) % U64_MOD in
+    let p2_hi = (offset * frac2) / U64_MOD in
+    p1_hi + cond (leb U64_MOD (p1_lo + p2_hi)) 1 0

@@ -1,0 +1,56 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Numbers.Integers.Signed use signed
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, drop_next
+from Rattle.onedpl_base.crate.needs use
+    histogram_i64_base-returns-then-num_bins-eq0-clause-exact-goal,
+    histogram_u32_base-returns-then-num_bins-eq0-clause-exact-goal,
+    histogram_u64_base-returns-then-num_bins-eq0-clause-exact-goal
+from Rattle.onedpl_base.specs use hist_fold_i64_noop, hist_fold_u_noop
+from RattleIntegers.Proofs.Integer use integers
+from native.List use elements, length-set, lengths
+from std.Logic use inl, inr
+from std.Path use sym, ◌∙◌
+
+pub ruleset default_tactic =
+    (auto, with_elements, with_lists, elements, lengths, length-set, signed, integers,
+     at_set_same, at_set_other, drop_next)
+
+pub histogram_u32_base-returns-then-num_bins-eq0-clause-exact {𝓁} :
+    histogram_u32_base-returns-then-num_bins-eq0-clause-exact-goal {𝓁}
+histogram_u32_base-returns-then-num_bins-eq0-clause-exact known =
+    elim known.after-if-mn-mx-2.branch [
+      inl way ↦
+        known.end-hist ∙ sym (hist_fold_u_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inl way.if-mn-mx.is))
+    | inr way ↦
+        known.end-hist ∙ sym (hist_fold_u_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inr way.if-num_bins-eq0.is))
+    ]
+
+pub histogram_u64_base-returns-then-num_bins-eq0-clause-exact {𝓁} :
+    histogram_u64_base-returns-then-num_bins-eq0-clause-exact-goal {𝓁}
+histogram_u64_base-returns-then-num_bins-eq0-clause-exact known =
+    elim known.after-if-mn-mx-2.branch [
+      inl way ↦
+        known.end-hist ∙ sym (hist_fold_u_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inl way.if-mn-mx.is))
+    | inr way ↦
+        known.end-hist ∙ sym (hist_fold_u_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inr way.if-num_bins-eq0.is))
+    ]
+
+pub histogram_i64_base-returns-then-num_bins-eq0-clause-exact {𝓁} :
+    histogram_i64_base-returns-then-num_bins-eq0-clause-exact-goal {𝓁}
+histogram_i64_base-returns-then-num_bins-eq0-clause-exact known =
+    elim known.after-if-mn-mx-2.branch [
+      inl way ↦
+        known.end-hist ∙ sym (hist_fold_i64_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inl way.if-mn-mx.is))
+    | inr way ↦
+        known.end-hist ∙ sym (hist_fold_i64_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inr way.if-num_bins-eq0.is))
+    ]

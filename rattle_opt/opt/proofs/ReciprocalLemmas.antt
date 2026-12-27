@@ -1,0 +1,327 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+-- Elementary number theory lemmas for exact equivalence of
+-- 64-bit shifted ceiling-reciprocal and 128-bit split ceiling-reciprocal
+-- integer histogram bin mapping against exact Euclidean division over ℕ.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.onedpl_opt.specs use U128_MOD, U32_MOD, U64_MOD, bin_exact, bin_wide_nat
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from native.Bool use leb, leb-eq-true_iff, leb-eq-false_iff
+from native.Nat use
+    add-mul, div-add-mod', div-lt_iff_lt-mul, div-mul-le_self, le-div_iff_mul-le,
+    le_of_mul-le-mul_right, lt-div-mul-add, lt_of_mul-lt-mul_right, mod-lt, mul-add,
+    mul-le-mul, mul-le-mul_left, mul-le-mul_right, mul-lt-mul_of_pos_left,
+    mul-lt-mul_of_pos_right, mul_assoc, mul_comm, pow-add, one-mul, mul-one
+from std.Bool use cond
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- 1. Uniqueness of Euclidean quotient: q * b <= a < (q + 1) * b (with b > 0) implies a / b == q.
+pub div_unique_nat : (a b q : ℕ) → 0 < b → q * b ≤ a → a < (q + 1) * b → a / b ≡ q
+div_unique_nat a b q hb hlo hhi =
+    let h1 : q ≤ a / b = (le-div_iff_mul-le hb).1 hlo in
+    let h2 : a / b < q + 1 = (div-lt_iff_lt-mul hb).1 hhi in
+    omega only (h1, h2)
+
+-- 2. Ceiling-division bracket: for F = (N + r - 1) / r with r > 0,
+--    N <= F * r <= N + r - 1, so d = F * r - N satisfies F * r == N + d and d < r.
+pub ceil_div_bracket :
+    (N r : ℕ) → 0 < r →
+    let F = (N + (r - 1)) / r in
+    (N ≤ F * r) × (F * r ≤ N + (r - 1))
+ceil_div_bracket N r hr =
+    let F = (N + (r - 1)) / r in
+    let h1 : F * r ≤ N + (r - 1) = div-mul-le_self (N + (r - 1)) r in
+    let h2 : N + (r - 1) < F * r + r = lt-div-mul-add hr in
+    (omega only (hr, h2), h1)
+
+-- 3. Two-step ceiling division equals single-step ceiling division:
+--    hi = a / r, r1 = a % r, lo = (r1 * B + (r - 1)) / r => hi * B + lo == (a * B + (r - 1)) / r.
+pub two_step_ceil_div_eq :
+    (a B r : ℕ) → 0 < r →
+    (a / r) * B + ((a % r) * B + (r - 1)) / r ≡ (a * B + (r - 1)) / r
+two_step_ceil_div_eq a B r hr =
+    let hi = a / r in
+    let r1 = a % r in
+    let n2 = r1 * B + (r - 1) in
+    let lo = n2 / r in
+    let r2 = n2 % r in
+    let ha : hi * r + r1 ≡ a = div-add-mod' a r in
+    let hn2 : lo * r + r2 ≡ n2 = div-add-mod' n2 r in
+    let hr2 : r2 < r = mod-lt n2 hr in
+    let step1 : (hi * B + lo) * r + r2 ≡ a * B + (r - 1) =
+        let e1 : (hi * r + r1) * B ≡ hi * r * B + r1 * B = add-mul (hi * r) r1 B in
+        let e2 : (hi * B + lo) * r ≡ hi * B * r + lo * r = add-mul (hi * B) lo r in
+        let e3 : hi * B * r ≡ hi * r * B =
+            mul_assoc hi B r ∙ ap (λ x. hi * x) (mul_comm B r) ∙ sym (mul_assoc hi r B) in
+        let e4 : a * B ≡ hi * r * B + r1 * B = ap (λ x. x * B) (sym ha) ∙ e1 in
+        omega only (e2, e3, e4, hn2) in
+    let hlo : (hi * B + lo) * r ≤ a * B + (r - 1) = omega only (step1) in
+    let hhi : a * B + (r - 1) < (hi * B + lo + 1) * r =
+        let e5 : (hi * B + lo + 1) * r ≡ (hi * B + lo) * r + r =
+            add-mul (hi * B + lo) 1 r ∙ ap (λ x. (hi * B + lo) * r + x) (omega) in
+        omega only (step1, hr2, e5) in
+    sym (div_unique_nat (a * B + (r - 1)) r (hi * B + lo) hr hlo hhi)
+
+-- 4. Master exact ceiling-reciprocal theorem:
+--    If S * M == W, F * range == num_bins * M + d, and offset * S * d < W,
+--    then ((offset * S) * F) / W == (offset * num_bins) / range.
+pub recip_mul_div_exact :
+    (offset num_bins range S M W F d : ℕ) →
+    0 < range → 0 < W → S * M ≡ W →
+    F * range ≡ num_bins * M + d →
+    offset * S * d < W →
+    ((offset * S) * F) / W ≡ bin_exact offset num_bins range
+recip_mul_div_exact offset num_bins range S M W F d hr hW hSM hF hd =
+    let k = (offset * num_bins) / range in
+    let s = (offset * num_bins) % range in
+    let hdiv : k * range + s ≡ offset * num_bins = div-add-mod' (offset * num_bins) range in
+    let hs : s < range = mod-lt (offset * num_bins) hr in
+    let lhs = (offset * S) * F in
+    let prod_eq : lhs * range ≡ k * W * range + s * W + offset * S * d =
+        let e1 : lhs * range ≡ (offset * S) * (F * range) = mul_assoc (offset * S) F range in
+        let e2 : (offset * S) * (F * range) ≡ (offset * S) * (num_bins * M + d) =
+            ap (λ x. (offset * S) * x) hF in
+        let e3 : (offset * S) * (num_bins * M + d) ≡ (offset * S) * (num_bins * M) + (offset * S) * d =
+            mul-add (offset * S) (num_bins * M) d in
+        let e4 : (offset * S) * (num_bins * M) ≡ (offset * num_bins) * (S * M) =
+            mul_assoc offset S (num_bins * M)
+            ∙ ap (λ x. offset * x) (
+                sym (mul_assoc S num_bins M)
+                ∙ ap (λ y. y * M) (mul_comm S num_bins)
+                ∙ mul_assoc num_bins S M)
+            ∙ sym (mul_assoc offset num_bins (S * M)) in
+        let e5 : (offset * num_bins) * (S * M) ≡ (k * range + s) * W =
+            ap (λ x. x * (S * M)) (sym hdiv) ∙ ap (λ y. (k * range + s) * y) hSM in
+        let e6 : (k * range + s) * W ≡ k * range * W + s * W = add-mul (k * range) s W in
+        let e7 : k * range * W ≡ k * W * range =
+            mul_assoc k range W ∙ ap (λ x. k * x) (mul_comm range W) ∙ sym (mul_assoc k W range) in
+        omega only (e1, e2, e3, e4, e5, e6, e7) in
+    let hlo_r : k * W * range ≤ lhs * range = omega only (prod_eq) in
+    let hlo : k * W ≤ lhs = le_of_mul-le-mul_right hlo_r hr in
+    let hrem_lt : s * W + offset * S * d < range * W =
+        let h1 : (s + 1) * W ≤ range * W = mul-le-mul_right W (omega only (hs)) in
+        let h2 : (s + 1) * W ≡ s * W + W =
+            add-mul s 1 W ∙ ap (λ x. s * W + x) (omega) in
+        omega only (h1, h2, hd) in
+    let hhi_r : lhs * range < (k + 1) * W * range =
+        let e8 : (k + 1) * W * range ≡ k * W * range + W * range =
+            ap (λ x. x * range) (add-mul k 1 W ∙ ap (λ y. k * W + y) (omega))
+            ∙ add-mul (k * W) W range in
+        let e9 : W * range ≡ range * W = mul_comm W range in
+        omega only (prod_eq, hrem_lt, e8, e9) in
+    let hhi : lhs < (k + 1) * W = lt_of_mul-lt-mul_right range hhi_r in
+    div_unique_nat lhs W k hW hlo hhi
+
+-- 5. 128-bit split multiply-high:
+--    p1_hi + carry(p1_lo + p2_hi >= 2^64) == (offset * (frac * 2^64 + frac2)) / 2^128.
+pub mul_u128_hi_split :
+    (offset frac frac2 : ℕ) →
+    offset < U64_MOD → frac < U64_MOD → frac2 < U64_MOD →
+    bin_wide_nat offset frac frac2 ≡ (offset * (frac * U64_MOD + frac2)) / U128_MOD
+mul_u128_hi_split offset frac frac2 hoff hfrac hfrac2 =
+    let B = U64_MOD in
+    let W = U128_MOD in
+    let hB : 0 < B = omega in
+    let hW : 0 < W = omega in
+    let hBB : B * B ≡ W = refl in
+    let p1_hi = (offset * frac) / B in
+    let p1_lo = (offset * frac) % B in
+    let p2_hi = (offset * frac2) / B in
+    let p2_lo = (offset * frac2) % B in
+    let hp1 : p1_hi * B + p1_lo ≡ offset * frac = div-add-mod' (offset * frac) B in
+    let hp2 : p2_hi * B + p2_lo ≡ offset * frac2 = div-add-mod' (offset * frac2) B in
+    let hp1_lo_lt : p1_lo < B = mod-lt (offset * frac) hB in
+    let hp2_lo_lt : p2_lo < B = mod-lt (offset * frac2) hB in
+    let hp2_hi_lt : p2_hi < B =
+        let hmul : offset * frac2 < B * B =
+            let t1 : offset * frac2 ≤ (B - 1) * (B - 1) =
+                mul-le-mul {n₁ = offset} {m₁ = frac2} {n₂ = B - 1} {m₂ = B - 1} (omega only (hoff)) (omega only (hfrac2)) in
+            omega only (t1) in
+        (div-lt_iff_lt-mul hB).1 hmul in
+    let expand : offset * (frac * B + frac2) ≡ p1_hi * W + (p1_lo + p2_hi) * B + p2_lo =
+        let e1 : offset * (frac * B + frac2) ≡ offset * (frac * B) + offset * frac2 =
+            mul-add offset (frac * B) frac2 in
+        let e2 : offset * (frac * B) ≡ (offset * frac) * B = sym (mul_assoc offset frac B) in
+        let e3 : (offset * frac) * B ≡ (p1_hi * B + p1_lo) * B = ap (λ x. x * B) (sym hp1) in
+        let e4 : (p1_hi * B + p1_lo) * B ≡ p1_hi * B * B + p1_lo * B = add-mul (p1_hi * B) p1_lo B in
+        let e5 : p1_hi * B * B ≡ p1_hi * W = mul_assoc p1_hi B B ∙ ap (λ x. p1_hi * x) hBB in
+        let e6 : (p1_lo + p2_hi) * B ≡ p1_lo * B + p2_hi * B = add-mul p1_lo p2_hi B in
+        omega only (e1, e2, e3, e4, e5, e6, hp2) in
+    let cases : (p1_lo + p2_hi < B) ⊎ (B ≤ p1_lo + p2_hi) = omega in
+    elim cases [
+      inl lt_carry ↦
+        let hrem : (p1_lo + p2_hi) * B + p2_lo < W =
+            let t1 : (p1_lo + p2_hi) * B ≤ (B - 1) * B = mul-le-mul_right {m = p1_lo + p2_hi} {n = B - 1} B (omega only (lt_carry)) in
+            omega only (t1, hp2_lo_lt) in
+        let hlo : p1_hi * W ≤ offset * (frac * B + frac2) = omega only (expand) in
+        let hhi : offset * (frac * B + frac2) < (p1_hi + 1) * W =
+            let e7 : (p1_hi + 1) * W ≡ p1_hi * W + W =
+                add-mul p1_hi 1 W ∙ ap (λ x. p1_hi * W + x) (omega) in
+            omega only (expand, hrem, e7) in
+        let hdiv : (offset * (frac * B + frac2)) / W ≡ p1_hi =
+            div_unique_nat (offset * (frac * B + frac2)) W p1_hi hW hlo hhi in
+        let hcond : cond {A = ℕ} (leb B (p1_lo + p2_hi)) 1 0 ≡ 0 = ap (λ b. cond {A = ℕ} b 1 0) ((leb-eq-false_iff B (p1_lo + p2_hi)).1 lt_carry) in
+        omega only (hdiv, hcond)
+    | inr ge_carry ↦
+        let hrem_lo : W ≤ (p1_lo + p2_hi) * B + p2_lo =
+            let t1 : B * B ≤ (p1_lo + p2_hi) * B = mul-le-mul_right B ge_carry in
+            omega only (t1, hBB) in
+        let hrem_hi : (p1_lo + p2_hi) * B + p2_lo < 2 * W =
+            let t1 : (p1_lo + p2_hi) * B ≤ (2 * B - 2) * B =
+                mul-le-mul_right {m = p1_lo + p2_hi} {n = 2 * B - 2} B (omega only (hp1_lo_lt, hp2_hi_lt)) in
+            omega only (t1, hp2_lo_lt) in
+        let e7 : (p1_hi + 1) * W ≡ p1_hi * W + W =
+            add-mul p1_hi 1 W ∙ ap (λ x. p1_hi * W + x) (omega) in
+        let e8 : (p1_hi + 1 + 1) * W ≡ p1_hi * W + 2 * W =
+            omega only (e7) in
+        let hlo : (p1_hi + 1) * W ≤ offset * (frac * B + frac2) = omega only (expand, hrem_lo, e7) in
+        let hhi : offset * (frac * B + frac2) < (p1_hi + 1 + 1) * W = omega only (expand, hrem_hi, e8) in
+        let hdiv : (offset * (frac * B + frac2)) / W ≡ p1_hi + 1 =
+            div_unique_nat (offset * (frac * B + frac2)) W (p1_hi + 1) hW hlo hhi in
+        let hcond : cond {A = ℕ} (leb B (p1_lo + p2_hi)) 1 0 ≡ 1 = ap (λ b. cond {A = ℕ} b 1 0) ((leb-eq-true_iff B (p1_lo + p2_hi)).1 ge_carry) in
+        omega only (hdiv, hcond)
+    ]
+
+-- 6. Specialization for narrow range (1 <= range < 2^32, 1 <= num_bins <= 2^31 - 2):
+--    Given shift <= 31 with (shift == 0 => num_bins < range) and
+--    (shift >= 1 => 2^(shift - 1) <= num_bins / range < 2^shift),
+--    proves F < 2^64, offset * 2^shift < 2^32, and ((offset * 2^shift) * F) / 2^64 == bin_exact.
+pub narrow_recip_exact :
+    (range num_bins shift offset : ℕ) →
+    1 ≤ range → range < U32_MOD → 1 ≤ num_bins → num_bins < 2147483648 →
+    shift ≤ 31 →
+    (shift ≡ 0 → num_bins < range) →
+    (1 ≤ shift → (2 ^ (shift - 1) ≤ num_bins / range) × (num_bins / range < 2 ^ shift)) →
+    offset < range →
+    let F = (num_bins * 2 ^ (64 - shift) + (range - 1)) / range in
+    (F < U64_MOD) × (offset * 2 ^ shift < U32_MOD) ×
+    (((offset * 2 ^ shift) * F) / U64_MOD ≡ bin_exact offset num_bins range)
+narrow_recip_exact range num_bins shift offset hr1 hr32 hnb1 hnb31 hs31 hs0 hs1 hoff =
+    let M = 2 ^ (64 - shift) in
+    let S = 2 ^ shift in
+    let F = (num_bins * M + (range - 1)) / range in
+    let hSM : S * M ≡ U64_MOD =
+        let e : shift + (64 - shift) ≡ 64 = omega only (hs31) in
+        sym (pow-add 2 shift (64 - shift)) ∙ ap (λ x. 2 ^ x) e in
+    let hM_ge : 2 ^ 33 ≤ M = two-pow-le-two-pow 33 (64 - shift) (omega only (hs31)) in
+    let hnb_lt : num_bins < S * range =
+        let cases : (shift ≡ 0) ⊎ (1 ≤ shift) = omega in
+        elim cases [
+          inl z ↦
+            let hlt = hs0 z in
+            let hS1 : S ≡ 1 = ap (λ e. 2 ^ e) z in
+            let e : S * range ≡ range = ap (λ x. x * range) hS1 ∙ one-mul range in
+            omega only (hlt, e)
+        | inr p ↦
+            let hq = (hs1 p).1 in
+            let h1 : num_bins < (2 ^ shift) * range = (div-lt_iff_lt-mul (omega only (hr1))).0 hq in
+            h1
+        ] in
+    let hF_lt : F < U64_MOD =
+        let hnum : num_bins * M + (range - 1) < U64_MOD * range =
+            let h1 : num_bins + 1 ≤ S * range = omega only (hnb_lt) in
+            let h2 : (num_bins + 1) * M ≤ S * range * M = mul-le-mul_right M h1 in
+            let h3 : (num_bins + 1) * M ≡ num_bins * M + M =
+                add-mul num_bins 1 M ∙ ap (λ x. num_bins * M + x) (omega) in
+            let h4 : S * range * M ≡ U64_MOD * range =
+                mul_assoc S range M
+                ∙ ap (λ x. S * x) (mul_comm range M)
+                ∙ sym (mul_assoc S M range)
+                ∙ ap (λ x. x * range) hSM in
+            omega only (h2, h3, h4, hM_ge, hr32) in
+        (div-lt_iff_lt-mul (omega only (hr1))).1 hnum in
+    let hoffS_lt : offset * S < U32_MOD =
+        let cases : (shift ≡ 0) ⊎ (1 ≤ shift) = omega in
+        elim cases [
+          inl z ↦
+            let hS1 : S ≡ 1 = ap (λ e. 2 ^ e) z in
+            let e : offset * S ≡ offset = ap (λ x. offset * x) hS1 ∙ mul-one offset in
+            omega only (hoff, hr32, e)
+        | inr p ↦
+            let hq = (hs1 p).0 in
+            let h1 : 2 ^ (shift - 1) * range ≤ num_bins =
+                (le-div_iff_mul-le (omega only (hr1))).0 hq in
+            let hS2 : S ≡ 2 * 2 ^ (shift - 1) =
+                let ex : shift ≡ 1 + (shift - 1) = omega only (p) in
+                ap (λ e. 2 ^ e) ex ∙ pow-add 2 1 (shift - 1) in
+            let h2 : S * range < U32_MOD =
+                let e1 : S * range ≡ 2 * (2 ^ (shift - 1) * range) =
+                    ap (λ x. x * range) hS2 ∙ mul_assoc 2 (2 ^ (shift - 1)) range in
+                omega only (e1, h1, hnb31) in
+            let h3 : offset * S < range * S = mul-lt-mul_of_pos_right hoff (two-pow-pos shift) in
+            let e2 : range * S ≡ S * range = mul_comm range S in
+            omega only (h3, e2, h2)
+        ] in
+    let hbr = ceil_div_bracket (num_bins * M) range (omega only (hr1)) in
+    let d = F * range - num_bins * M in
+    let hFd : F * range ≡ num_bins * M + d = omega only (hbr.0) in
+    let hd_lt_r : d < range = omega only (hr1, hbr.0, hbr.1) in
+    let hd_prod : offset * S * d < U64_MOD =
+        let h1 : offset * S * d ≤ (U32_MOD - 1) * (U32_MOD - 1) =
+            mul-le-mul {n₁ = offset * S} {m₁ = d} {n₂ = U32_MOD - 1} {m₂ = U32_MOD - 1} (omega only (hoffS_lt)) (omega only (hd_lt_r, hr32)) in
+        omega only (h1) in
+    let hexact = recip_mul_div_exact offset num_bins range S M U64_MOD F d
+        (omega only (hr1)) (omega) hSM hFd hd_prod in
+    (hF_lt, hoffS_lt, hexact)
+
+-- 7. Specialization for wide range (2^32 <= range < 2^64, 0 < num_bins < 2^31):
+--    Proves bin_wide_nat offset frac frac2 == bin_exact offset num_bins range.
+pub wide_recip_exact :
+    (range num_bins offset : ℕ) →
+    U32_MOD ≤ range → range < U64_MOD → 1 ≤ num_bins → num_bins < 2147483648 →
+    offset < range →
+    let n1 = num_bins * U64_MOD in
+    let frac = n1 / range in
+    let r1 = n1 % range in
+    let frac2 = (r1 * U64_MOD + (range - 1)) / range in
+    (frac < U64_MOD) × (frac2 < U64_MOD) ×
+    (bin_wide_nat offset frac frac2 ≡ bin_exact offset num_bins range)
+wide_recip_exact range num_bins offset hr32 hr64 hnb1 hnb31 hoff =
+    let B = U64_MOD in
+    let W = U128_MOD in
+    let hr : 0 < range = omega only (hr32) in
+    let n1 = num_bins * B in
+    let frac = n1 / range in
+    let r1 = n1 % range in
+    let frac2 = (r1 * B + (range - 1)) / range in
+    let hfrac_lt : frac < B =
+        let hlt : num_bins * B < B * range =
+            let e1 : num_bins * B < range * B =
+                mul-lt-mul_of_pos_right (omega only (hnb31, hr32)) (omega) in
+            let e2 : range * B ≡ B * range = mul_comm range B in
+            omega only (e1, e2) in
+        (div-lt_iff_lt-mul hr).1 hlt in
+    let hr1_lt : r1 < range = mod-lt n1 hr in
+    let hfrac2_lt : frac2 < B =
+        let hlt : r1 * B + (range - 1) < B * range =
+            let h1 : r1 + 1 ≤ range = omega only (hr1_lt) in
+            let h2 : (r1 + 1) * B ≤ range * B = mul-le-mul_right B h1 in
+            let h3 : (r1 + 1) * B ≡ r1 * B + B =
+                add-mul r1 1 B ∙ ap (λ x. r1 * B + x) (omega) in
+            let h4 : range * B ≡ B * range = mul_comm range B in
+            omega only (h2, h3, h4, hr64) in
+        (div-lt_iff_lt-mul hr).1 hlt in
+    let hF_eq : frac * B + frac2 ≡ (num_bins * W + (range - 1)) / range =
+        let h2s = two_step_ceil_div_eq n1 B range hr in
+        let eW : n1 * B ≡ num_bins * W = mul_assoc num_bins B B in
+        h2s ∙ ap (λ x. (x + (range - 1)) / range) eW in
+    let F = frac * B + frac2 in
+    let hbr = ceil_div_bracket (num_bins * W) range hr in
+    let hprod = ap (λ x. x * range) hF_eq in
+    let hbrF : (num_bins * W ≤ F * range) × (F * range ≤ num_bins * W + (range - 1)) =
+        (omega only (hbr.0, hprod), omega only (hbr.1, hprod)) in
+    let d = F * range - num_bins * W in
+    let hFd : F * range ≡ num_bins * W + d = omega only (hbrF.0) in
+    let hd_lt : d < range = omega only (hr, hbrF.0, hbrF.1) in
+    let hd_prod : offset * 1 * d < W =
+        let h1 : offset * 1 ≡ offset = omega in
+        let h2 : offset * d ≤ (B - 1) * (B - 1) =
+            mul-le-mul {n₁ = offset} {m₁ = d} {n₂ = B - 1} {m₂ = B - 1} (omega only (hoff, hr64)) (omega only (hd_lt, hr64)) in
+        omega only (h1, h2) in
+    let hrec : ((offset * 1) * F) / W ≡ bin_exact offset num_bins range =
+        recip_mul_div_exact offset num_bins range 1 W W F d hr (omega) (omega) hFd hd_prod in
+    let hsplit : bin_wide_nat offset frac frac2 ≡ (offset * F) / W =
+        mul_u128_hi_split offset frac frac2 (omega only (hoff, hr64)) hfrac_lt hfrac2_lt in
+    let e1 : offset * 1 ≡ offset = omega in
+    (hfrac_lt, hfrac2_lt, hsplit ∙ ap (λ x. (x * F) / W) (sym e1) ∙ hrec)

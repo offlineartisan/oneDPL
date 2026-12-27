@@ -1,0 +1,185 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod ReciprocalLemmas
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use mul-lt-mul_of_pos_right, mul_comm, div-le_self, mod-lt, mod-eq_of_lt, div-lt_iff_lt-mul, one-mul, pow-add, mul_assoc
+from native.Bits use mul-two-pow-lt-two-pow
+from ReciprocalLemmas use wide_recip_exact, narrow_recip_exact, two_step_ceil_div_eq
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists, with_powers
+from Rattle.core.specs.Lemmas.Numbers.Integers.Signed use signed
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, drop_next
+from Rattle.onedpl_opt.crate.needs use
+    histogram_i64_opt-prove-then-v-mx-3-goal,
+    histogram_i64_opt-prove-then-v-mx-goal,
+    histogram_u64_opt-prove-then-v-mx-goal,
+    histogram_u32_opt-prove-then-v-mx-goal,
+    histogram_i64_opt-returns-clause-exact-goal,
+    histogram_u64_opt-returns-clause-exact-goal,
+    bin_narrow_opt-returns-goal, compute_frac128-returns-clause-exact-goal, compute_frac64-returns-clause-exact-goal,
+    histogram_i64_opt-returns-then-num_bins-eq0-clause-exact-goal,
+    histogram_u32_opt-returns-then-num_bins-eq0-clause-exact-goal,
+    histogram_u64_opt-returns-then-num_bins-eq0-clause-exact-goal
+from Rattle.onedpl_opt.specs use hist_fold_i64, hist_fold_u, hist_fold_i64_noop, hist_fold_u_noop
+from RattleIntegers.Proofs.Integer use integers
+from native.List use drop_of_length-le, elements, length-set, lengths
+
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    (auto, with_elements, with_lists, with_powers, elements, lengths, length-set,
+     signed, integers, at_set_same, at_set_other, drop_next)
+
+pub histogram_u32_opt-returns-then-num_bins-eq0-clause-exact {𝓁} :
+    histogram_u32_opt-returns-then-num_bins-eq0-clause-exact-goal {𝓁}
+histogram_u32_opt-returns-then-num_bins-eq0-clause-exact known =
+    elim known.after-if-mn-mx-2.branch [
+      inl way ↦
+        known.end-hist ∙ sym (hist_fold_u_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inl way.if-mn-mx.is))
+    | inr way ↦
+        known.end-hist ∙ sym (hist_fold_u_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inr way.if-num_bins-eq0.is))
+    ]
+
+pub histogram_u64_opt-returns-then-num_bins-eq0-clause-exact {𝓁} :
+    histogram_u64_opt-returns-then-num_bins-eq0-clause-exact-goal {𝓁}
+histogram_u64_opt-returns-then-num_bins-eq0-clause-exact known =
+    elim known.after-if-mn-mx-2.branch [
+      inl way ↦
+        known.end-hist ∙ sym (hist_fold_u_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inl way.if-mn-mx.is))
+    | inr way ↦
+        known.end-hist ∙ sym (hist_fold_u_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inr way.if-num_bins-eq0.is))
+    ]
+
+pub histogram_i64_opt-returns-then-num_bins-eq0-clause-exact {𝓁} :
+    histogram_i64_opt-returns-then-num_bins-eq0-clause-exact-goal {𝓁}
+histogram_i64_opt-returns-then-num_bins-eq0-clause-exact known =
+    elim known.after-if-mn-mx-2.branch [
+      inl way ↦
+        known.end-hist ∙ sym (hist_fold_i64_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inl way.if-mn-mx.is))
+    | inr way ↦
+        known.end-hist ∙ sym (hist_fold_i64_noop known.args.mn known.args.mx known.args.num_bins
+            known.args.samples.now known.args.hist.old (inr way.if-num_bins-eq0.is))
+    ]
+
+pub bin_narrow_opt-returns {𝓁} : bin_narrow_opt-returns-goal {𝓁}
+bin_narrow_opt-returns known =
+    let bound : known.args.offset * 2 ^ known.args.shift < 2 ^ 64 = omega only (known.requires.1) in
+    known.mul_hi_u64.ensures.value ∙ ap (λ x. (x * known.args.frac) / (2 ^ 64)) (mod-eq_of_lt bound)
+
+pub compute_frac128-returns-clause-exact {𝓁} : compute_frac128-returns-clause-exact-goal {𝓁}
+compute_frac128-returns-clause-exact known offset hoff =
+    let nb = known.args.num_bins in
+    let r = known.args.range in
+    let n1 = known.n1.result in
+    let rem = known.r1.result in
+    let top = mod-eq_of_lt (mul-two-pow-lt-two-pow 32 64 128 nb known.ranges.num_bins omega) in
+    let hr : 0 < r = omega only (known.requires.0) in
+    let rem_lt : rem < 2 ^ 64 = grind only (known.r1.is, known.r.is, mod-lt n1 hr, known.ranges.range) in
+    let low = mod-eq_of_lt (mul-two-pow-lt-two-pow 64 64 128 rem rem_lt omega) in
+    let eq = wide_recip_exact r nb offset known.requires.0 known.ranges.range
+        (omega only (known.if-num_bins-eq0.is)) (omega only (known.requires.1)) hoff in
+    grind only (known.frac.is, known.frac2.is, known.n1.is, known.r.is, known.r1.is, top, low, eq.2)
+
+pub compute_frac64-returns-clause-exact {𝓁} : compute_frac64-returns-clause-exact-goal {𝓁}
+compute_frac64-returns-clause-exact known offset hoff =
+    let nb = known.args.num_bins in
+    let r = known.args.range in
+    let s = known.bit_width_u32-shift.result in
+    let bw = known.bit_width_u32-shift.ensures in
+    let q = known.q.result in
+    let hr : 0 < r = omega only (known.requires.0) in
+    let hs : s ≤ 31 = grind only (known.q.is, div-le_self nb r, known.requires.1, hr, bw.pos, bw.zero, bw.bnd, auto, with_powers) in
+    let hz : s ≡ 0 → nb < r = λ z.
+        let hq : nb / r < 1 = grind only (z, known.q.is, bw.pos) in
+        let h = (div-lt_iff_lt-mul hr).0 hq in
+        omega only (h, one-mul r) in
+    let hp : 1 ≤ s → (2 ^ (s - 1) ≤ nb / r) × (nb / r < 2 ^ s) = λ p.
+        let pos = bw.pos (grind only (bw.zero, p)) in
+        (omega only (pos.1, known.q.is), omega only (pos.2, known.q.is)) in
+    let eq = narrow_recip_exact r nb s offset known.requires.0 known.ranges.range
+        (omega only (known.if-num_bins-eq0.is)) (omega only (known.requires.1)) hs hz hp hoff in
+    let k = known.hi_shift.result in
+    let top = mod-eq_of_lt (mul-two-pow-lt-two-pow 32 k 64 nb known.ranges.num_bins
+        (omega only (known.hi_shift.is))) in
+    let low = mod-eq_of_lt (mul-two-pow-lt-two-pow 32 32 64 known.r1.result
+        (grind only (known.r1.is, known.r.is, known.ranges.range, mod-lt known.n1.result hr, hr, auto)) omega) in
+    let e : nb * 2 ^ k * 2 ^ 32 ≡ nb * 2 ^ (64 - s) =
+        let ex : k + 32 ≡ 64 - s = omega only (known.hi_shift.is, hs) in
+        mul_assoc nb (2 ^ k) (2 ^ 32) ∙ ap (λ x. nb * x)
+            (sym (pow-add 2 k 32) ∙ ap (λ x. 2 ^ x) ex) in
+    let split = two_step_ceil_div_eq (nb * 2 ^ k) (2 ^ 32) r hr in
+    let full : known.hi.result * 2 ^ 32 + known.lo.result ≡ (nb * 2 ^ (64 - s) + (r - 1)) / r =
+        grind only (known.hi.is, known.lo.is, known.n1.is, known.r.is, known.r1.is, top, low, e, split) in
+    let lim : known.hi.result * 2 ^ 32 < 2 ^ 64 = omega only (full, eq.0) in
+    (eq.1, grind only (full, mod-eq_of_lt lim, eq.2))
+
+pub histogram_u64_opt-returns-clause-exact {𝓁} : histogram_u64_opt-returns-clause-exact-goal {𝓁}
+histogram_u64_opt-returns-clause-exact known =
+    let args = known.args in
+    elim known.if-range.branch [
+      inl way ↦
+        let done = drop_of_length-le args.samples.now {i = way.loop_u64_narrow.i}
+            (omega only (known.len-n.ensures.value, way.loop_u64_narrow-test.is)) in
+        known.end-hist ∙ way.hist-is
+        ∙ sym (ap (λ xs. hist_fold_u args.mn args.mx args.num_bins xs way.loop_u64_narrow.hist) done)
+        ∙ way.loop_u64_narrow.invariant.3
+    | inr way ↦
+        let done = drop_of_length-le args.samples.now {i = way.loop_u64_wide.i}
+            (omega only (known.len-n.ensures.value, way.loop_u64_wide-test.is)) in
+        known.end-hist ∙ way.hist-is
+        ∙ sym (ap (λ xs. hist_fold_u args.mn args.mx args.num_bins xs way.loop_u64_wide.hist) done)
+        ∙ way.loop_u64_wide.invariant.3
+    ]
+
+pub histogram_i64_opt-returns-clause-exact {𝓁} : histogram_i64_opt-returns-clause-exact-goal {𝓁}
+histogram_i64_opt-returns-clause-exact known =
+    let args = known.args in
+    elim known.if-range.branch [
+      inl way ↦
+        let done = drop_of_length-le args.samples.now {i = way.loop_i64_narrow.i}
+            (omega only (known.len-n.ensures.value, way.loop_i64_narrow-test.is)) in
+        known.end-hist ∙ way.hist-is
+        ∙ sym (ap (λ xs. hist_fold_i64 args.mn args.mx args.num_bins xs way.loop_i64_narrow.hist) done)
+        ∙ way.loop_i64_narrow.invariant.3
+    | inr way ↦
+        let done = drop_of_length-le args.samples.now {i = way.loop_i64_wide.i}
+            (omega only (known.len-n.ensures.value, way.loop_i64_wide-test.is)) in
+        known.end-hist ∙ way.hist-is
+        ∙ sym (ap (λ xs. hist_fold_i64 args.mn args.mx args.num_bins xs way.loop_i64_wide.hist) done)
+        ∙ way.loop_i64_wide.invariant.3
+    ]
+
+bin_bound : (off bins range b : ℕ) → off < range → 0 < bins → b ≡ (off * bins) / range → b < bins
+bin_bound off bins range b ho hn eq =
+    let hr : 0 < range = omega only (ho) in
+    let h : off * bins < bins * range = omega only (mul-lt-mul_of_pos_right ho hn, mul_comm range bins) in
+    let lt : (off * bins) / range < bins = (div-lt_iff_lt-mul hr).1 h in
+    omega only (eq, lt)
+
+pub histogram_u32_opt-prove-then-v-mx {𝓁} : histogram_u32_opt-prove-then-v-mx-goal {𝓁}
+histogram_u32_opt-prove-then-v-mx known =
+    bin_bound known.off.result known.args.num_bins known.range.result known.b.result
+        (grind (default_tactic)) (omega only (known.if-num_bins-eq0.is)) known.prove
+
+pub histogram_u64_opt-prove-then-v-mx {𝓁} : histogram_u64_opt-prove-then-v-mx-goal {𝓁}
+histogram_u64_opt-prove-then-v-mx known =
+    bin_bound known.off.result known.args.num_bins known.range.result known.b.result
+        (grind (default_tactic)) (omega only (known.if-num_bins-eq0.is)) known.prove
+
+pub histogram_i64_opt-prove-then-v-mx {𝓁} : histogram_i64_opt-prove-then-v-mx-goal {𝓁}
+histogram_i64_opt-prove-then-v-mx known =
+    bin_bound known.i64_unsigned_distance-off.result known.args.num_bins known.i64_unsigned_distance-range.result known.b.result
+        (grind (default_tactic)) (omega only (known.if-num_bins-eq0.is)) known.prove
+
+pub histogram_i64_opt-prove-then-v-mx-3 {𝓁} : histogram_i64_opt-prove-then-v-mx-3-goal {𝓁}
+histogram_i64_opt-prove-then-v-mx-3 known =
+    bin_bound known.i64_unsigned_distance-off-then-v-mx.result known.args.num_bins known.i64_unsigned_distance-range.result known.b.result
+        (grind (default_tactic)) (omega only (known.if-num_bins-eq0.is)) known.prove-then-v-mx-2
